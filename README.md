@@ -1,0 +1,122 @@
+# ipban
+
+English | [简体中文](README.zh-CN.md)
+
+A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically.
+
+It works on systems with systemd and nftables, such as Debian and Ubuntu, on amd64 and arm64. It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
+
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/install.sh | sudo bash
+```
+
+ipban starts right away and on every boot. If nftables or iproute2 is missing, the installer adds it with apt or dnf.
+
+To upgrade, run the same command again. Your settings and ban list are kept.
+
+### Servers that can't reach GitHub
+
+Download `install.sh`, `uninstall.sh` and the matching `ipban-linux-*` file from [Releases](https://github.com/MiCat-S/ipban/releases), put them in one directory on the server, then run:
+
+```sh
+sudo bash install.sh
+```
+
+## Commands
+
+All commands need root.
+
+```sh
+ipban ban 1.2.3.4                     # ban permanently
+ipban ban 1.2.3.4 24h                 # ban for 24 hours, then unban automatically
+ipban ban 1.2.3.4 7d port scan        # ban for 7 days and record a reason
+ipban ban 1.2.3.4 permanent abuse     # ban permanently and record a reason
+ipban unban 1.2.3.4                   # remove a ban
+ipban list                            # show bans and how many packets each one dropped
+
+ipban allow 5.6.7.8                   # add to the allowlist and lift any existing ban
+ipban allow 5.6.7.0/24                # the allowlist also accepts networks
+ipban disallow 5.6.7.8                # remove from the allowlist
+ipban allowlist                       # show the allowlist
+```
+
+- Duration units are `s`, `m`, `h` and `d`. To record a reason, give a duration or `permanent` first.
+- Each ban covers one address, not a network. IPv6 works the same way.
+- Bans take effect immediately in both directions and cut existing connections.
+- Bans survive a reboot. The dropped-packet counters start again from zero.
+
+**Addresses you can't ban:** private and reserved ranges, the server's own addresses and internal networks (such as Docker containers), anything on the allowlist, and any IP currently logged in over SSH.
+
+## Automatic bans
+
+| Type | Default trigger | Ban length | Default state |
+|---|---|---|---|
+| SSH brute force | 5 failures in 10 minutes | 24 hours | On |
+| Port scan | 10 closed ports probed in 10 minutes | 24 hours | Log only |
+
+Connections to ports you actually serve never count as scanning, however many there are. Scans are detected for TCP only, on the network interface that has the default route.
+
+These are never banned automatically: allowlisted IPs, IPs logged in over SSH now or in the last 30 days, hosts the server is connecting out to, and the server's DNS resolvers.
+
+### Turn on port-scan bans
+
+Watch the log for a while and check that no real users show up:
+
+```sh
+journalctl -u ipban
+```
+
+Then set `SCAN_MODE` to `enforce` in `/etc/ipban.conf` and restart:
+
+```sh
+systemctl restart ipban
+```
+
+## Configuration
+
+Settings are in `/etc/ipban.conf`. Run `systemctl restart ipban` after changing them.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `IPBAN_LANG` | `en` | Language: `en` for English, `zh` for Chinese |
+| `SSH_ENABLED` | `true` | Ban SSH brute-force sources |
+| `SSH_FAILURES` | `5` | Failures before a ban |
+| `SSH_WINDOW` | `10m` | Period in which failures are counted |
+| `SSH_BAN` | `24h` | Ban length |
+| `SCAN_MODE` | `observe` | `observe` logs only, `enforce` bans, `off` disables detection |
+| `SCAN_PORTS` | `10` | Closed ports probed before it counts as a scan |
+| `SCAN_WINDOW` | `10m` | Period in which probed ports are counted |
+| `SCAN_BAN` | `24h` | Ban length |
+
+## Troubleshooting
+
+- **Banned the wrong IP:** run `ipban unban IP`, or `ipban allow IP` to keep it from being banned again.
+- **Locked yourself out:** log in from another network or your provider's web console, then run `ipban allow YOUR_IP`.
+- **Check that it's running:** `systemctl status ipban`
+- **See what was banned:** `journalctl -u ipban`
+
+## Limits
+
+- **Distributed attacks:** if many IPs share the work and each stays under the limit, none of them is banned.
+- **Sites behind a CDN:** the server sees the CDN's addresses. Banning a visitor's real IP does nothing, and banning a CDN address affects everyone behind it.
+- **Spoofed scans:** an attacker can fake the source of a scan. Put important IPs on the allowlist, including hosts that your containers stay connected to for a long time.
+
+## Uninstall
+
+```sh
+# keep settings and ban list
+curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sudo bash
+
+# remove everything
+curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sudo bash -s -- --purge
+```
+
+If the server can't reach GitHub, run `sudo bash uninstall.sh` from the downloaded files instead.
+
+Bans and the allowlist are stored in `/var/lib/ipban/state.json`. Change them with the commands above rather than editing the file.
+
+## Credits
+
+The ban mechanism is based on [luci-app-wan-tracker](https://github.com/wan-tracker/luci-app-wan-tracker) (MIT License).
