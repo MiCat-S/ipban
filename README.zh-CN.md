@@ -4,7 +4,7 @@
 
 在 Linux 服务器上封 IP 的小程序。可以手动封，也会自动封 SSH 爆破和端口扫描的来源，还能拦截 Spamhaus DROP 名单上的恶意网段。
 
-适用于使用 systemd 和 nftables 的系统（如 Debian、Ubuntu），支持 amd64 和 arm64。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
+适用于使用 systemd 和 nftables 的系统，支持 amd64 和 arm64。已在 Debian 12 和 13（amd64）上测试过。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
 
 ## 安装
 
@@ -38,6 +38,7 @@ ipban ban 1.2.3.4 permanent 恶意扫描  # 永久封，并写上原因
 ipban unban 1.2.3.4                  # 解封
 ipban list                           # 看名单，以及每个 IP 被拦了多少包
 ipban status                         # 看开了哪些功能，各拦了多少
+ipban top                            # 看 Spamhaus 名单上哪些网段被拦得最多
 
 ipban allow 5.6.7.8                  # 加入白名单，已经被封的会同时解封
 ipban allow 5.6.7.0/24               # 白名单可以写网段
@@ -97,6 +98,10 @@ SPAMHAUS=true
 ```
 
 每台服务器每天直接从 Spamhaus 下载一次名单，下载失败时继续用上一份。服务器自己主动发起的连接不受影响，白名单优先于这份名单。
+
+`ipban top` 按最近一周左右的拦截次数给网段排行，`ipban top 20` 可以多看一些。服务器重启后会重新统计。为了显示网段登记在谁家，这个命令会用被拦的 IP 向 [Team Cymru](https://www.team-cymru.com/ip-asn-mapping) 的 DNS 服务查询。只有运行命令时才会查，查不到就显示 `-`。
+
+显示的是网段的运营者，不一定就是攻击者。名单里也有普通云服务商的网段，如果认识的人连不上，可以看看 `ipban top`，再用 `ipban allow` 放行对方的 IP。
 
 ## 配置
 

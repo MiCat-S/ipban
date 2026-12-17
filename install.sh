@@ -4,7 +4,7 @@ set -euo pipefail
 script_path=${BASH_SOURCE[0]:-}
 
 main() {
-    local version=v0.2.0 conf=/etc/ipban.conf bin=/usr/local/sbin/ipban
+    local version=v0.3.0 conf=/etc/ipban.conf bin=/usr/local/sbin/ipban
     local unit=/etc/systemd/system/ipban.service lang=en arch file src="" url
     if [[ -r $conf ]]; then
         lang=$(awk -F= '$1=="IPBAN_LANG" {print $2}' "$conf")

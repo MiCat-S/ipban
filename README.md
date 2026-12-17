@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically. It can also block the known-bad networks on the Spamhaus DROP list.
 
-It works on systems with systemd and nftables, such as Debian and Ubuntu, on amd64 and arm64. It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
+It works on systems with systemd and nftables, on amd64 and arm64. It has been tested on Debian 12 and 13 (amd64). It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
 
 ## Install
 
@@ -36,6 +36,7 @@ ipban ban 1.2.3.4 permanent abuse     # ban permanently and record a reason
 ipban unban 1.2.3.4                   # remove a ban
 ipban list                            # show bans and how many packets each one dropped
 ipban status                          # show which features are on and what they have blocked
+ipban top                             # show which Spamhaus-listed networks were blocked most
 
 ipban allow 5.6.7.8                   # add to the allowlist and lift any existing ban
 ipban allow 5.6.7.0/24                # the allowlist also accepts networks
@@ -95,6 +96,10 @@ SPAMHAUS=true
 ```
 
 Each server downloads the list directly from Spamhaus once a day and keeps the last good copy in case a download fails. Connections your server opens itself still work, and the allowlist takes priority over the list.
+
+`ipban top` ranks the networks blocked most over roughly the last week, and `ipban top 20` shows more of them. The ranking starts again after a reboot. To name each network's operator, the command looks up a blocked address through the [Team Cymru](https://www.team-cymru.com/ip-asn-mapping) DNS service. ipban makes these lookups only when you run the command, and shows `-` if one fails.
+
+The operator is whoever announces the network, not necessarily the attacker. Some listed networks belong to ordinary cloud providers, so if someone you know can't connect, check `ipban top` and run `ipban allow` for their IP.
 
 ## Configuration
 

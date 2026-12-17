@@ -15,6 +15,7 @@ import (
 
 type request struct {
 	action   string
+	limit    int
 	ip       netip.Addr
 	prefix   netip.Prefix
 	duration time.Duration
@@ -48,6 +49,19 @@ func parse(args []string) (request, error) {
 		if len(args) == 0 {
 			return r, nil
 		}
+	case "top":
+		r.limit = 10
+		if len(args) > 1 {
+			break
+		}
+		if len(args) == 1 {
+			n, err := strconv.Atoi(args[0])
+			if err != nil || n <= 0 {
+				return r, errors.New(msg("top_limit"))
+			}
+			r.limit = n
+		}
+		return r, nil
 	case "allow", "disallow":
 		if len(args) != 1 {
 			break
@@ -191,7 +205,7 @@ func execute(args []string) error {
 	}
 	switch r.action {
 	case "--version":
-		fmt.Println("ipban v0.2.0")
+		fmt.Println("ipban v0.3.0")
 		return nil
 	case "-h", "--help", "help":
 		fmt.Print(msg("usage"))
@@ -201,10 +215,13 @@ func execute(args []string) error {
 		return errors.New(msg("root"))
 	}
 	switch r.action {
-	case "run", "status":
+	case "run", "status", "top":
 		cfg, err := configure(settings)
 		if err != nil {
 			return err
+		}
+		if r.action == "top" {
+			return top(cfg, r.limit)
 		}
 		if r.action == "status" {
 			return status(cfg)

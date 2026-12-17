@@ -47,6 +47,7 @@ func batch(script string) error {
 type nftSet struct {
 	Name    string
 	Timeout int64
+	Size    int
 	Elem    json.RawMessage
 }
 type nftItem struct {
@@ -59,8 +60,8 @@ type nftItem struct {
 	}
 }
 
-func nftList(what ...string) ([]nftItem, error) {
-	out, err := command("", "nft", append([]string{"-jn", "list"}, what...)...)
+func nftRead(args ...string) ([]nftItem, error) {
+	out, err := command("", "nft", append([]string{"-jn"}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +74,7 @@ func nftList(what ...string) ([]nftItem, error) {
 
 // Check our private chains before modifying or removing an existing table.
 func ownedTable(name string) (map[string]*nftSet, error) {
-	tables, err := nftList("tables", "inet")
+	tables, err := nftRead("list", "tables", "inet")
 	if err != nil {
 		return nil, err
 	}
@@ -87,7 +88,12 @@ func ownedTable(name string) (map[string]*nftSet, error) {
 	if !found {
 		return nil, nil
 	}
-	items, err := nftList("table", "inet", name)
+	args := []string{"list", "table", "inet", name}
+	if name == "ipban_drop" {
+		// Routine syncs need set definitions, not thousands of statistics entries.
+		args = append([]string{"-t"}, args...)
+	}
+	items, err := nftRead(args...)
 	if err != nil {
 		return nil, err
 	}
@@ -103,16 +109,21 @@ func ownedTable(name string) (map[string]*nftSet, error) {
 			chains[item.Rule.Chain]++
 		}
 	}
-	if name == "ipban" && len(chains) == 2 && chains["ipban_pre"] == 4 && chains["ipban_out"] == 2 &&
-		len(sets) == 2 && sets["ban4"] != nil && sets["ban6"] != nil {
-		return sets, nil
-	}
-	if name == "ipban_scan" && len(chains) == 2 && chains["ipban_watch"] == 2 && chains["ipban_post"] == 2 &&
-		len(sets) == 6 && sets["uplinks"] != nil && sets["out4"] != nil && sets["out6"] != nil && sets["syn4"] != nil && sets["syn6"] != nil && sets["ports"] != nil {
-		return sets, nil
-	}
-	if name == "ipban_drop" && len(chains) == 1 && chains["ipban_in"] == 2 && len(sets) == 7 && sets["uplinks"] != nil && sets["allow4"] != nil && sets["allow6"] != nil && sets["login4"] != nil && sets["login6"] != nil && sets["deny4"] != nil && sets["deny6"] != nil {
-		return sets, nil
+	// Ownership comes from private chain and set names that persist across
+	// versions. New rules and sets can be installed in place.
+	switch name {
+	case "ipban":
+		if chains["ipban_pre"] >= 4 && chains["ipban_out"] >= 2 && sets["ban4"] != nil && sets["ban6"] != nil {
+			return sets, nil
+		}
+	case "ipban_scan":
+		if chains["ipban_watch"] >= 2 && chains["ipban_post"] >= 2 && sets["uplinks"] != nil && sets["out4"] != nil && sets["out6"] != nil && sets["syn4"] != nil && sets["syn6"] != nil && sets["ports"] != nil {
+			return sets, nil
+		}
+	case "ipban_drop":
+		if chains["ipban_in"] >= 2 && sets["uplinks"] != nil && sets["allow4"] != nil && sets["allow6"] != nil && sets["login4"] != nil && sets["login6"] != nil && sets["deny4"] != nil && sets["deny6"] != nil {
+			return sets, nil
+		}
 	}
 	return nil, fmt.Errorf(msg("foreign"), name)
 }
@@ -126,10 +137,11 @@ type firewallState struct {
 func firewall() (firewallState, error) {
 	sets, err := ownedTable("ipban")
 	live := firewallState{sets != nil, map[netip.Addr]counter{}}
-	if err != nil {
+	if err != nil || sets == nil {
 		return live, err
 	}
-	for _, set := range sets {
+	for _, name := range []string{"ban4", "ban6"} {
+		set := sets[name]
 		if set.Elem == nil {
 			continue
 		}

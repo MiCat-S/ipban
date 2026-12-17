@@ -68,7 +68,7 @@ func status(cfg config) error {
 		fmt.Println(msg("drop_unavailable"))
 		return nil
 	}
-	items, err := nftList("chain", "inet", "ipban_drop", "ipban_in")
+	items, err := nftRead("list", "chain", "inet", "ipban_drop", "ipban_in")
 	if err != nil {
 		return err
 	}

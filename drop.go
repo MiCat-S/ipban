@@ -151,10 +151,30 @@ add set inet ipban_drop allow6 { type ipv6_addr; flags interval; auto-merge; }
 add set inet ipban_drop login4 { type ipv4_addr; }
 add set inet ipban_drop login6 { type ipv6_addr; }
 add chain inet ipban_drop ipban_in { type filter hook prerouting priority -150; policy accept; }
-add rule inet ipban_drop ipban_in iifname @uplinks ct state new ct direction original ip saddr != @allow4 ip saddr != @login4 ip saddr @deny4 counter drop
-add rule inet ipban_drop ipban_in iifname @uplinks ct state new ct direction original ip6 saddr != @allow6 ip6 saddr != @login6 ip6 saddr @deny6 counter drop
 `
 
+// Count separately. If the dynamic set is full nft stops the current rule,
+// so the terminating drop must always be in its own rule. Insert ahead of
+// the original v0.2 rules to preserve their counters during an upgrade.
+func dropRules(script *strings.Builder, sets map[string]*nftSet) {
+	if sets == nil {
+		script.WriteString(createDrop)
+	}
+	for _, f := range []struct{ version, proto string }{{"4", "ip"}, {"6", "ip6"}} {
+		hitSet := "hits" + f.version
+		if sets[hitSet] != nil {
+			continue
+		}
+		addr := f.proto + " saddr"
+		match := fmt.Sprintf("inet ipban_drop ipban_in iifname @uplinks ct state new ct direction original %[1]s != @allow%[2]s %[1]s != @login%[2]s %[1]s @deny%[2]s", addr, f.version)
+		if sets == nil {
+			fmt.Fprintf(script, "add rule %s counter drop\n", match)
+		}
+		// A weekday key cannot roll over while an earlier week is still alive.
+		fmt.Fprintf(script, "add set inet ipban_drop %s { typeof %s . meta day; flags dynamic,timeout; timeout 6d; size 65536; }\n", hitSet, addr)
+		fmt.Fprintf(script, "insert rule %s update @%s { %s . meta day counter }\n", match, hitSet, addr)
+	}
+}
 func replaceNetworks(script *strings.Builder, name string, prefixes []netip.Prefix) {
 	values := map[string][]string{}
 	for _, p := range prefixes {
@@ -195,9 +215,7 @@ func (d *daemon) syncDrop(data *dropData, replace bool) error {
 		return err
 	}
 	var script strings.Builder
-	if sets == nil {
-		script.WriteString(createDrop)
-	}
+	dropRules(&script, sets)
 	if sets == nil || replace {
 		state, err := readState()
 		if err != nil {
