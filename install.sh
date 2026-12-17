@@ -28,6 +28,7 @@ main() {
             conflict="An unrelated ipban installation already exists."
             downloading="Downloading and verifying"
             installed="ipban is running. Use ipban --help for commands."
+            failed="ipban did not start. Check /var/log/messages."
             ;;
         zh)
             root="请用 root 或 sudo 运行。"
@@ -36,6 +37,7 @@ main() {
             conflict="已有其他程序占用了 ipban 的安装路径。"
             downloading="正在下载并校验"
             installed="ipban 已启动。运行 ipban --help 查看命令。"
+            failed="ipban 启动失败，请查看 /var/log/messages。"
             ;;
         *) echo 'IPBAN_LANG: en | zh' >&2; exit 1 ;;
     esac
@@ -125,7 +127,6 @@ command=$bin
 command_args=run
 supervisor=supervise-daemon
 respawn_delay=5
-notify=socket:ready
 error_logger="logger -t ipban"
 umask=0077
 
@@ -134,10 +135,20 @@ depend() {
     use net
     after nftables ufw docker
 }
+
+start_pre() {
+    "\$command" status >/dev/null
+}
 EOF
         chmod 755 "$unit"
         rc-update add ipban default
         rc-service ipban restart
+        # OpenRC can report the supervisor running even if its child exited.
+        sleep 1
+        if ! pgrep -xf "$bin run" >/dev/null; then
+            echo "$failed" >&2
+            exit 1
+        fi
     else
         cat >"$unit" <<EOF
 [Unit]
