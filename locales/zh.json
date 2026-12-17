@@ -1,5 +1,5 @@
 {
-  "usage": "用法\n  ipban ban IP [时长|permanent] [原因...]         封禁，不写时长就是永久\n  ipban unban IP                                 解封\n  ipban list                                     查看名单和拦截计数\n  ipban allow IP[/前缀长度]                      加入白名单，并解封匹配的 IP\n  ipban disallow IP[/前缀长度]                   移出白名单\n  ipban allowlist                                查看白名单\n  ipban run                                      由 systemd 启动的后台服务\n  ipban --version                                查看版本\n时长示例：30s、10m、24h、7d（秒、分钟、小时、天）\n",
+  "usage": "用法\n  ipban ban IP [时长|permanent] [原因...]         封禁，不写时长就是永久\n  ipban unban IP                                 解封\n  ipban list                                     查看名单和拦截计数\n  ipban allow IP[/前缀长度]                      加入白名单，并解封匹配的 IP\n  ipban disallow IP[/前缀长度]                   移出白名单\n  ipban allowlist                                查看白名单\n  ipban status                                   查看开启的功能和拦截统计\n  ipban run                                      由 systemd 启动的后台服务\n  ipban --version                                查看版本\n时长示例：30s、10m、24h、7d（秒、分钟、小时、天）\n",
   "invalid_duration": "时长 %q 无效，请用整数加单位，例如 30s、10m、24h、7d",
   "invalid_ip": "IP %q 无效",
   "invalid_prefix": "IPv4 映射网段 %q 无效",
@@ -34,5 +34,22 @@
   "auto_ban": "已自动封禁 %s：%s（%s）",
   "limit": "%s自动封禁数量已达上限（%d）",
   "started": "ipban 已启动（SSH_ENABLED=%t，SCAN_MODE=%s）",
-  "scan_full": "扫描记录 %s 已满（%d 条），可能会漏掉一些扫描。"
+  "scan_full": "扫描记录 %s 已满（%d 条），可能会漏掉一些扫描。",
+  "trap": "陷阱端口",
+  "trap_reason": "碰了陷阱端口 %d",
+  "trap_ignored": "端口 %d 正在使用，不会当作陷阱端口。",
+  "status_features": "SSH 防爆破：%s | 端口扫描：%s | Spamhaus 名单：%s",
+  "on": "开启",
+  "off": "关闭",
+  "observe": "只记录",
+  "enforce": "自动封禁",
+  "status_bans": "当前封禁数量（按来源）",
+  "status_traps": "陷阱端口：%s | 已忽略：%s",
+  "status_drop": "Spamhaus 名单：IPv4 网段 %d 个，IPv6 网段 %d 个，更新于 %s，已拦截 %d 个包",
+  "drop_unavailable": "Spamhaus 名单还没有加载。",
+  "drop_failed": "Spamhaus 名单更新失败：%v",
+  "drop_loaded": "已加载 Spamhaus 名单：IPv4 网段 %d 个，IPv6 网段 %d 个",
+  "drop_invalid": "Spamhaus 名单的 IPv%d 部分有无效内容 %q",
+  "drop_short": "Spamhaus 名单的 IPv%d 部分只有 %d 个网段，数量异常，没有采用",
+  "drop_stale": "Spamhaus 名单上次更新失败，或正在更新。"
 }

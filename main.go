@@ -44,7 +44,7 @@ func parse(args []string) (request, error) {
 	r.action = args[0]
 	args = args[1:]
 	switch r.action {
-	case "--version", "help", "-h", "--help", "list", "allowlist", "run", "cleanup":
+	case "--version", "help", "-h", "--help", "list", "allowlist", "run", "cleanup", "status":
 		if len(args) == 0 {
 			return r, nil
 		}
@@ -191,7 +191,7 @@ func execute(args []string) error {
 	}
 	switch r.action {
 	case "--version":
-		fmt.Println("ipban v0.1.0")
+		fmt.Println("ipban v0.2.0")
 		return nil
 	case "-h", "--help", "help":
 		fmt.Print(msg("usage"))
@@ -201,10 +201,13 @@ func execute(args []string) error {
 		return errors.New(msg("root"))
 	}
 	switch r.action {
-	case "run":
+	case "run", "status":
 		cfg, err := configure(settings)
 		if err != nil {
 			return err
+		}
+		if r.action == "status" {
+			return status(cfg)
 		}
 		return run(cfg)
 	case "cleanup":

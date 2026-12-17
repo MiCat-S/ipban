@@ -33,6 +33,9 @@ func newBan(now time.Time, d time.Duration, source, reason string) ban {
 }
 
 func (b ban) reason() string {
+	if b.Source == "trap" {
+		return msg("trap_reason", b.Count)
+	}
 	if b.Source == "manual" {
 		return b.Reason
 	}
@@ -82,11 +85,23 @@ func readState() (state, error) {
 		return s, fmt.Errorf(msg("missing_state"), statePath)
 	}
 	for ip, b := range s.Bans {
-		if !publicIP(ip) || b.Expires < 0 || (b.Source != "manual" && b.Source != "ssh" && b.Source != "scan") || s.allowed(ip) {
+		if !publicIP(ip) || b.Expires < 0 || (b.Source != "manual" && b.Source != "ssh" && b.Source != "scan" && b.Source != "trap") || s.allowed(ip) {
 			return s, fmt.Errorf(msg("bad_record"), statePath, ip)
 		}
 	}
 	return s, nil
+}
+
+func lockState() (*os.File, error) {
+	dir, err := os.Open(stateDir)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		dir.Close()
+		return nil, err
+	}
+	return dir, nil
 }
 
 type editFunc func(*state, time.Time) error
@@ -94,14 +109,11 @@ type editFunc func(*state, time.Time) error
 // Serialize CLI and service transactions on the directory, since state.json is replaced.
 func update(edit editFunc) (state, map[netip.Addr]counter, error) {
 	var s state
-	dir, err := os.Open(stateDir)
+	dir, err := lockState()
 	if err != nil {
 		return s, nil, err
 	}
 	defer dir.Close()
-	if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
-		return s, nil, err
-	}
 	old, err := readState()
 	if err != nil {
 		return s, nil, err
@@ -160,7 +172,7 @@ func update(edit editFunc) (state, map[netip.Addr]counter, error) {
 			return s, nil, errors.Join(err, os.Remove(statePath+".new"))
 		}
 	}
-	if err = live.apply(s.Bans, old.Bans, now); err != nil {
+	if err = live.apply(s, old, now); err != nil {
 		if changed {
 			err = errors.Join(err, os.Remove(statePath+".new"))
 		}
@@ -171,7 +183,7 @@ func update(edit editFunc) (state, map[netip.Addr]counter, error) {
 			// The nft transaction succeeded. Undo it before handing the lock back.
 			current, rollback := firewall()
 			if rollback == nil {
-				rollback = current.apply(old.Bans, s.Bans, time.Now())
+				rollback = current.apply(old, s, time.Now())
 			}
 			return s, nil, errors.Join(err, rollback, os.Remove(statePath+".new"))
 		}

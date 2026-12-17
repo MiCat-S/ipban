@@ -35,7 +35,8 @@ main() {
         systemctl daemon-reload
     fi
     if [[ $# == 1 ]]; then
-        rm -f "$conf" /var/lib/ipban/state.json /var/lib/ipban/state.json.new
+        rm -f "$conf" /var/lib/ipban/state.json /var/lib/ipban/state.json.new \
+            /var/lib/ipban/drop.json /var/lib/ipban/drop.json.new /var/lib/ipban/drop.attempt
         if [[ -d /var/lib/ipban ]]; then rmdir /var/lib/ipban; fi
         echo "$removed"
     else

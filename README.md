@@ -2,7 +2,7 @@
 
 English | [简体中文](README.zh-CN.md)
 
-A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically.
+A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically. It can also block the known-bad networks on the Spamhaus DROP list.
 
 It works on systems with systemd and nftables, such as Debian and Ubuntu, on amd64 and arm64. It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
 
@@ -35,6 +35,7 @@ ipban ban 1.2.3.4 7d port scan        # ban for 7 days and record a reason
 ipban ban 1.2.3.4 permanent abuse     # ban permanently and record a reason
 ipban unban 1.2.3.4                   # remove a ban
 ipban list                            # show bans and how many packets each one dropped
+ipban status                          # show which features are on and what they have blocked
 
 ipban allow 5.6.7.8                   # add to the allowlist and lift any existing ban
 ipban allow 5.6.7.0/24                # the allowlist also accepts networks
@@ -55,6 +56,7 @@ ipban allowlist                       # show the allowlist
 |---|---|---|---|
 | SSH brute force | 5 failures in 10 minutes | 24 hours | On |
 | Port scan | 10 closed ports probed in 10 minutes | 24 hours | Log only |
+| Trap port | 1 connection attempt to a port you choose | 24 hours | Off |
 
 Connections to ports you actually serve never count as scanning, however many there are. Scans are detected for TCP only, on the network interface that has the default route.
 
@@ -74,6 +76,26 @@ Then set `SCAN_MODE` to `enforce` in `/etc/ipban.conf` and restart:
 systemctl restart ipban
 ```
 
+### Trap ports
+
+Many scanners try only one or two ports, so they never reach the port-scan limit. A trap port bans them on the first attempt. Pick ports you don't use, for example `22` if your SSH server runs on another port:
+
+```ini
+TRAP_PORTS=22,23
+```
+
+ipban ignores a trap port that one of your own services is listening on and notes it in the log.
+
+## Spamhaus DROP list
+
+[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) lists networks run by spammers and other criminals. To block new connections from them, set this in `/etc/ipban.conf`:
+
+```ini
+SPAMHAUS=true
+```
+
+Each server downloads the list directly from Spamhaus once a day and keeps the last good copy in case a download fails. Connections your server opens itself still work, and the allowlist takes priority over the list.
+
 ## Configuration
 
 Settings are in `/etc/ipban.conf`. Run `systemctl restart ipban` after changing them.
@@ -89,6 +111,9 @@ Settings are in `/etc/ipban.conf`. Run `systemctl restart ipban` after changing 
 | `SCAN_PORTS` | `10` | Closed ports probed before it counts as a scan |
 | `SCAN_WINDOW` | `10m` | Period in which probed ports are counted |
 | `SCAN_BAN` | `24h` | Ban length |
+| `TRAP_PORTS` | empty | Trap ports, separated by commas |
+| `TRAP_BAN` | `24h` | Ban length |
+| `SPAMHAUS` | `false` | Block networks on the Spamhaus DROP list |
 
 ## Troubleshooting
 
@@ -101,7 +126,7 @@ Settings are in `/etc/ipban.conf`. Run `systemctl restart ipban` after changing 
 
 - **Distributed attacks:** if many IPs share the work and each stays under the limit, none of them is banned.
 - **Sites behind a CDN:** the server sees the CDN's addresses. Banning a visitor's real IP does nothing, and banning a CDN address affects everyone behind it.
-- **Spoofed scans:** an attacker can fake the source of a scan. Put important IPs on the allowlist, including hosts that your containers stay connected to for a long time.
+- **Spoofed scans:** an attacker can fake the source of a scan or a trap-port hit. Put important IPs on the allowlist, including hosts that your containers stay connected to for a long time.
 
 ## Uninstall
 
@@ -119,4 +144,4 @@ Bans and the allowlist are stored in `/var/lib/ipban/state.json`. Change them wi
 
 ## Credits
 
-The ban mechanism is based on [luci-app-wan-tracker](https://github.com/wan-tracker/luci-app-wan-tracker) (MIT License).
+The ban mechanism is based on [luci-app-wan-tracker](https://github.com/wan-tracker/luci-app-wan-tracker) (MIT License). The optional blocklist is provided by [The Spamhaus Project](https://www.spamhaus.org/) under its [own terms](https://www.spamhaus.org/drop/terms/) and is not included in this repository.

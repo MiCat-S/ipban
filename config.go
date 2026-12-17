@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,15 +68,36 @@ type config struct {
 	scanMode            string
 	scanPorts           int
 	scanWindow, scanBan time.Duration
+	spamhaus            bool
+	trapPorts           []uint16
+	trapBan             time.Duration
 }
 
 func configure(values map[string]string) (config, error) {
-	cfg := config{true, 5, 10 * time.Minute, 24 * time.Hour, "observe", 10, 10 * time.Minute, 24 * time.Hour}
+	cfg := config{sshEnabled: true, sshFailures: 5, sshWindow: 10 * time.Minute, sshBan: 24 * time.Hour,
+		scanMode: "observe", scanPorts: 10, scanWindow: 10 * time.Minute, scanBan: 24 * time.Hour, trapBan: 24 * time.Hour}
 	for k, v := range values {
 		var err error
 		switch k {
 		case "IPBAN_LANG":
 			continue
+		case "SPAMHAUS":
+			cfg.spamhaus, err = strconv.ParseBool(v)
+		case "TRAP_BAN":
+			cfg.trapBan, err = duration(v)
+		case "TRAP_PORTS":
+			if v == "" {
+				continue
+			}
+			for _, part := range strings.Split(v, ",") {
+				n, parseErr := strconv.ParseUint(strings.TrimSpace(part), 10, 16)
+				if parseErr != nil || n == 0 {
+					return cfg, fmt.Errorf(msg("bad_config"), k+"="+v)
+				}
+				cfg.trapPorts = append(cfg.trapPorts, uint16(n))
+			}
+			slices.Sort(cfg.trapPorts)
+			cfg.trapPorts = slices.Compact(cfg.trapPorts)
 		case "SSH_ENABLED":
 			cfg.sshEnabled, err = strconv.ParseBool(v)
 		case "SSH_FAILURES":

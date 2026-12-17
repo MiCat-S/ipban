@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 )
@@ -52,7 +53,10 @@ type nftItem struct {
 	Table *struct{ Name string }
 	Chain *struct{ Name string }
 	Set   *nftSet
-	Rule  *struct{ Chain string }
+	Rule  *struct {
+		Chain string
+		Expr  []struct{ Counter *counter }
+	}
 }
 
 func nftList(what ...string) ([]nftItem, error) {
@@ -107,6 +111,9 @@ func ownedTable(name string) (map[string]*nftSet, error) {
 		len(sets) == 6 && sets["uplinks"] != nil && sets["out4"] != nil && sets["out6"] != nil && sets["syn4"] != nil && sets["syn6"] != nil && sets["ports"] != nil {
 		return sets, nil
 	}
+	if name == "ipban_drop" && len(chains) == 1 && chains["ipban_in"] == 2 && len(sets) == 7 && sets["uplinks"] != nil && sets["allow4"] != nil && sets["allow6"] != nil && sets["login4"] != nil && sets["login6"] != nil && sets["deny4"] != nil && sets["deny6"] != nil {
+		return sets, nil
+	}
 	return nil, fmt.Errorf(msg("foreign"), name)
 }
 
@@ -152,8 +159,18 @@ func family(ip netip.Addr) string {
 	return "6"
 }
 
-func (live firewallState) apply(want, old map[netip.Addr]ban, now time.Time) error {
+func (live firewallState) apply(next, previous state, now time.Time) error {
 	var script strings.Builder
+	want, old := next.Bans, previous.Bans
+	if !slices.Equal(next.Allow, previous.Allow) {
+		sets, err := ownedTable("ipban_drop")
+		if err != nil {
+			return err
+		}
+		if sets != nil {
+			replaceNetworks(&script, "allow", next.Allow)
+		}
+	}
 	if !live.exists {
 		script.WriteString(createFirewall)
 	}
@@ -185,7 +202,7 @@ func (live firewallState) apply(want, old map[netip.Addr]ban, now time.Time) err
 
 func cleanup() error {
 	var script strings.Builder
-	for _, name := range []string{"ipban_scan", "ipban"} {
+	for _, name := range []string{"ipban_drop", "ipban_scan", "ipban"} {
 		sets, err := ownedTable(name)
 		if err != nil {
 			return err

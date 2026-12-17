@@ -2,7 +2,7 @@
 
 [English](README.md) | 简体中文
 
-在 Linux 服务器上封 IP 的小程序。可以手动封，也会自动封 SSH 爆破和端口扫描的来源。
+在 Linux 服务器上封 IP 的小程序。可以手动封，也会自动封 SSH 爆破和端口扫描的来源，还能拦截 Spamhaus DROP 名单上的恶意网段。
 
 适用于使用 systemd 和 nftables 的系统（如 Debian、Ubuntu），支持 amd64 和 arm64。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
 
@@ -37,6 +37,7 @@ ipban ban 1.2.3.4 7d 恶意扫描         # 封 7 天，并写上原因
 ipban ban 1.2.3.4 permanent 恶意扫描  # 永久封，并写上原因
 ipban unban 1.2.3.4                  # 解封
 ipban list                           # 看名单，以及每个 IP 被拦了多少包
+ipban status                         # 看开了哪些功能，各拦了多少
 
 ipban allow 5.6.7.8                  # 加入白名单，已经被封的会同时解封
 ipban allow 5.6.7.0/24               # 白名单可以写网段
@@ -57,6 +58,7 @@ ipban allowlist                      # 看白名单
 |---|---|---|---|
 | SSH 爆破 | 10 分钟内失败 5 次 | 24 小时 | 开启 |
 | 端口扫描 | 10 分钟内试探 10 个没开放的端口 | 24 小时 | 只记录，不封 |
+| 陷阱端口 | 碰一次你指定的端口 | 24 小时 | 关闭 |
 
 访客连接正常开放的端口不算扫描，连多少次都不会因此被封。扫描检测只看 TCP，并且只看默认路由所在的网卡。
 
@@ -76,6 +78,26 @@ journalctl -u ipban
 systemctl restart ipban
 ```
 
+### 陷阱端口
+
+很多扫描者只试一两个端口，达不到端口扫描的标准。陷阱端口碰一次就封。请选自己没在用的端口，例如 SSH 已经换到别的端口时，可以把 `22` 设成陷阱：
+
+```ini
+TRAP_PORTS=22,23
+```
+
+如果陷阱端口正被你自己的服务使用，ipban 会忽略它，并在日志里说明。
+
+## Spamhaus DROP 名单
+
+[Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) 收录了由垃圾邮件发送者和其他犯罪团伙控制的网段。要拦截来自这些网段的新连接，在 `/etc/ipban.conf` 里设置：
+
+```ini
+SPAMHAUS=true
+```
+
+每台服务器每天直接从 Spamhaus 下载一次名单，下载失败时继续用上一份。服务器自己主动发起的连接不受影响，白名单优先于这份名单。
+
 ## 配置
 
 配置文件是 `/etc/ipban.conf`，改完要运行 `systemctl restart ipban` 才生效。
@@ -91,6 +113,9 @@ systemctl restart ipban
 | `SCAN_PORTS` | `10` | 试探几个没开放的端口算扫描 |
 | `SCAN_WINDOW` | `10m` | 在多长时间内累计 |
 | `SCAN_BAN` | `24h` | 封多久 |
+| `TRAP_PORTS` | 空 | 陷阱端口，多个用逗号分开 |
+| `TRAP_BAN` | `24h` | 封多久 |
+| `SPAMHAUS` | `false` | 是否拦截 Spamhaus DROP 名单上的网段 |
 
 ## 出问题时
 
@@ -103,7 +128,7 @@ systemctl restart ipban
 
 - **很多 IP 分头攻击：** 每个 IP 都达不到条件时不会被封。
 - **网站前面有 CDN：** 服务器看到的是 CDN 的 IP，封访客的真实 IP 没有效果，封 CDN 的 IP 会影响所有访客。
-- **伪造来源的扫描：** 攻击者可能冒充别人的 IP。重要的 IP 请加入白名单，包括容器长期连接的外部服务器。
+- **伪造来源的扫描：** 攻击者扫描或碰陷阱端口时，可能冒充别人的 IP。重要的 IP 请加入白名单，包括容器长期连接的外部服务器。
 
 ## 卸载
 
@@ -121,4 +146,4 @@ curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | s
 
 ## 来源
 
-封禁方式参考了 [luci-app-wan-tracker](https://github.com/wan-tracker/luci-app-wan-tracker)（MIT 许可证）。
+封禁方式参考了 [luci-app-wan-tracker](https://github.com/wan-tracker/luci-app-wan-tracker)（MIT 许可证）。可选的恶意网段名单由 [Spamhaus Project](https://www.spamhaus.org/) 提供，适用其[自己的条款](https://www.spamhaus.org/drop/terms/)，本仓库不包含名单内容。

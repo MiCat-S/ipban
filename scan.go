@@ -14,7 +14,21 @@ import (
 
 const scanSize = 16384
 
-func createScanner(window time.Duration) string {
+func (cfg config) watching() bool { return cfg.scanMode != "off" || len(cfg.trapPorts) > 0 }
+
+func portList(ports []uint16) string {
+	values := make([]string, len(ports))
+	for i, p := range ports {
+		values[i] = strconv.Itoa(int(p))
+	}
+	return strings.Join(values, ",")
+}
+
+func createScanner(cfg config) string {
+	filter := ""
+	if cfg.scanMode == "off" {
+		filter = "tcp dport { " + portList(cfg.trapPorts) + " } "
+	}
 	var script strings.Builder
 	script.WriteString(`create table inet ipban_scan
 add set inet ipban_scan uplinks { type ifname; }
@@ -25,8 +39,8 @@ add chain inet ipban_scan ipban_watch { type filter hook input priority -10; pol
 	for _, f := range []struct{ family, proto string }{{"4", "ip"}, {"6", "ip6"}} {
 		fmt.Fprintf(&script, "add set inet ipban_scan out%s { type ipv%s_addr; flags dynamic,timeout; timeout 5m; size %d; }\n", f.family, f.family, scanSize)
 		fmt.Fprintf(&script, "add rule inet ipban_scan ipban_post tcp flags & (fin|syn|rst|ack) == syn update @out%s { %s daddr }\n", f.family, f.proto)
-		fmt.Fprintf(&script, "add set inet ipban_scan syn%s { type ipv%s_addr . inet_service; flags dynamic,timeout; timeout %ds; size %d; }\n", f.family, f.family, int64(window/time.Second), scanSize)
-		fmt.Fprintf(&script, "add rule inet ipban_scan ipban_watch iifname @uplinks tcp flags & (fin|syn|rst|psh|ack|urg) == syn tcp dport != @ports update @syn%s { %s saddr . tcp dport }\n", f.family, f.proto)
+		fmt.Fprintf(&script, "add set inet ipban_scan syn%s { type ipv%s_addr . inet_service; flags dynamic,timeout; timeout %ds; size %d; }\n", f.family, f.family, int64(cfg.scanWindow/time.Second), scanSize)
+		fmt.Fprintf(&script, "add rule inet ipban_scan ipban_watch iifname @uplinks tcp flags & (fin|syn|rst|psh|ack|urg) == syn tcp dport != @ports %supdate @syn%s { %s saddr . tcp dport }\n", filter, f.family, f.proto)
 	}
 	return script.String()
 }
@@ -36,6 +50,9 @@ type scanner struct {
 	open         map[uint16]time.Time
 	destinations map[netip.Addr]bool
 	reported     map[netip.Addr]bool
+	traps        map[netip.Addr]int
+	trapped      map[netip.Addr]bool
+	ignored      map[uint16]bool
 	warnings     map[string]time.Time
 }
 
@@ -51,11 +68,17 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 	if err != nil {
 		return nil, err
 	}
-	if cfg.scanMode == "off" {
+	if !cfg.watching() {
 		if sets != nil {
 			return nil, batch("delete table inet ipban_scan\n")
 		}
 		return nil, nil
+	}
+	for _, port := range cfg.trapPorts {
+		if listeners[port] && !s.ignored[port] {
+			log.Print(msg("trap_ignored", port))
+		}
+		s.ignored[port] = listeners[port]
 	}
 	for port := range listeners {
 		s.open[port] = now
@@ -66,20 +89,15 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 		}
 	}
 	var script strings.Builder
-	if sets != nil && sets["syn4"].Timeout != int64(cfg.scanWindow/time.Second) {
+	// Rebuild only ephemeral scan data on startup. This also replaces the
+	// v0.1 watch rules and prevents stale probes undoing manual unbans.
+	if sets != nil && (startup || sets["syn4"].Timeout != int64(cfg.scanWindow/time.Second)) {
 		script.WriteString("delete table inet ipban_scan\n")
 		sets = nil
 	}
-	// Old attempts must not undo a manual unban on service restart.
-	if startup && sets != nil {
-		for _, name := range []string{"syn4", "syn6"} {
-			fmt.Fprintf(&script, "flush set inet ipban_scan %s\n", name)
-			sets[name].Elem = nil
-		}
-	}
 	var previous []uint16
 	if sets == nil {
-		script.WriteString(createScanner(cfg.scanWindow))
+		script.WriteString(createScanner(cfg))
 	} else if sets["ports"].Elem != nil {
 		if err = json.Unmarshal(sets["ports"].Elem, &previous); err != nil {
 			return nil, err
@@ -90,11 +108,7 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 	if !slices.Equal(previous, ports) {
 		script.WriteString("flush set inet ipban_scan ports\n")
 		if len(ports) > 0 {
-			values := make([]string, len(ports))
-			for i, p := range ports {
-				values[i] = strconv.Itoa(int(p))
-			}
-			fmt.Fprintf(&script, "add element inet ipban_scan ports { %s }\n", strings.Join(values, ","))
+			fmt.Fprintf(&script, "add element inet ipban_scan ports { %s }\n", portList(ports))
 		}
 	}
 	wan, err := uplinks()
@@ -134,6 +148,7 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 			s.destinations[a.Elem.Val] = true
 		}
 	}
+	s.traps = map[netip.Addr]int{}
 	counts := map[netip.Addr]int{}
 	for _, name := range []string{"syn4", "syn6"} {
 		if sets == nil || sets[name].Elem == nil {
@@ -161,13 +176,25 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 				return nil, err
 			}
 			if _, open := s.open[port]; !open && publicIP(ip) {
-				counts[ip]++
+				if slices.Contains(cfg.trapPorts, port) {
+					s.traps[ip] = int(port)
+				}
+				if cfg.scanMode != "off" {
+					counts[ip]++
+				}
 			}
 		}
 	}
 	for ip, n := range counts {
 		if n < cfg.scanPorts {
 			delete(counts, ip)
+		}
+	}
+	for ip := range s.trapped {
+		if s.traps[ip] == 0 {
+			delete(s.trapped, ip)
+		} else {
+			delete(s.traps, ip)
 		}
 	}
 	for ip := range s.reported {

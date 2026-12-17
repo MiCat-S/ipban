@@ -13,6 +13,7 @@ const autoLimit = 4096 // Per source, so spoofed scans cannot exhaust the SSH bu
 
 type daemon struct {
 	cfg  config
+	drop *dropData
 	ssh  *sshTracker
 	scan scanner
 }
@@ -38,6 +39,9 @@ func (d *daemon) candidates(source string, counts map[netip.Addr]int, sock socke
 		return nil
 	}
 	duration, window := d.cfg.sshBan, d.cfg.sshWindow
+	if source == "trap" {
+		duration = d.cfg.trapBan
+	}
 	if source == "scan" {
 		duration, window = d.cfg.scanBan, d.cfg.scanWindow
 	}
@@ -78,7 +82,9 @@ func (d *daemon) candidates(source string, counts map[netip.Addr]int, sock socke
 		} else if _, ok := s.Bans[ip]; ok {
 			log.Print(msg("auto_ban", ip, b.reason(), duration))
 		}
-		if source == "scan" {
+		if source == "trap" {
+			d.scan.trapped[ip] = true
+		} else if source == "scan" {
 			d.scan.reported[ip] = true
 		} else {
 			delete(d.ssh.failures, ip)
@@ -92,6 +98,9 @@ func (d *daemon) event(e sshEvent) error {
 		return nil
 	}
 	if !d.ssh.record(e, d.cfg) {
+		if e.kind == "accepted" && d.drop != nil {
+			return d.syncDrop(d.drop, false)
+		}
 		return nil
 	}
 	sock, err := readSockets()
@@ -111,6 +120,9 @@ func (d *daemon) checkScan(now time.Time, startup bool) error {
 	if err != nil {
 		return err
 	}
+	if err = d.candidates("trap", d.scan.traps, sock); err != nil {
+		return err
+	}
 	return d.candidates("scan", counts, sock)
 }
 
@@ -118,10 +130,10 @@ func run(cfg config) error {
 	if _, _, err := update(nil); err != nil {
 		return err
 	}
-	d := daemon{cfg, newTracker(), scanner{open: map[uint16]time.Time{}, reported: map[netip.Addr]bool{}, warnings: map[string]time.Time{}}}
+	d := daemon{cfg: cfg, ssh: newTracker(), scan: scanner{open: map[uint16]time.Time{}, reported: map[netip.Addr]bool{}, warnings: map[string]time.Time{}, trapped: map[netip.Addr]bool{}, ignored: map[uint16]bool{}}}
 	events := make(chan sshEvent)
 	journalErr := make(chan error, 1)
-	if cfg.sshEnabled || cfg.scanMode != "off" {
+	if cfg.sshEnabled || cfg.watching() || cfg.spamhaus {
 		start := time.Now()
 		err := journal("30 days ago", false, func(e sshEvent) {
 			if e.kind == "accepted" {
@@ -141,6 +153,15 @@ func run(cfg config) error {
 	}
 	if err := d.checkScan(time.Now(), true); err != nil {
 		return err
+	}
+	delay, err := d.startDrop()
+	if err != nil {
+		return err
+	}
+	var refresh <-chan time.Time
+	results := make(chan dropResult, 1)
+	if cfg.spamhaus {
+		refresh = time.After(delay)
 	}
 	// Type=notify makes the installer wait for both nft and the journal.
 	if path := os.Getenv("NOTIFY_SOCKET"); path != "" {
@@ -162,17 +183,33 @@ func run(cfg config) error {
 	for {
 		var err error
 		select {
+		case <-refresh:
+			go func() { data, err := downloadDrop(); results <- dropResult{data, err} }()
+		case result := <-results:
+			err = result.err
+			if err == nil {
+				err = d.installDrop(result.data)
+			}
+			if err != nil {
+				log.Print(msg("drop_failed", err))
+				refresh = time.After(time.Hour)
+				continue
+			}
+			refresh = time.After(dropDelay(d.drop, time.Time{}))
 		case err = <-journalErr:
 			return err
 		case e := <-events:
 			err = d.event(e)
 		case now := <-scanTick.C:
-			if cfg.scanMode != "off" {
+			if cfg.watching() {
 				err = d.checkScan(now, false)
 			}
 		case now := <-syncTick.C:
 			d.ssh.prune(now, cfg)
 			_, _, err = update(nil)
+			if err == nil && d.drop != nil {
+				err = d.syncDrop(d.drop, false)
+			}
 		}
 		if err != nil {
 			log.Printf("ipban: %v", err)
