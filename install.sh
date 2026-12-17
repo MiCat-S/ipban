@@ -3,6 +3,11 @@
 set -euo pipefail
 script_path=${BASH_SOURCE[0]:-}
 
+download() {
+    curl -fsSL --connect-timeout 10 --max-time 300 \
+        --speed-limit 1024 --speed-time 15 --retry 2 "$1" -o "$2"
+}
+
 main() {
     local version=v0.3.0 conf=/etc/ipban.conf bin=/usr/local/sbin/ipban
     local unit=/etc/systemd/system/ipban.service lang=en arch file src="" url
@@ -56,8 +61,8 @@ main() {
         src=$tmp
         url="https://github.com/MiCat-S/ipban/releases/download/$version"
         echo "$downloading $file $version"
-        curl -fsSL "$url/SHA256SUMS" -o "$src/SHA256SUMS"
-        curl -fsSL "$url/$file" -o "$src/$file"
+        download "$url/SHA256SUMS" "$src/SHA256SUMS"
+        download "$url/$file" "$src/$file"
     fi
     if [[ -f $src/SHA256SUMS ]]; then
         (cd "$src" && awk -v file="$file" '$2==file {print $1, " " file}' SHA256SUMS | sha256sum -c -)
