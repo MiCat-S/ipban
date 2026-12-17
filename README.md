@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically. It can also block the known-bad networks on the Spamhaus DROP list.
 
-It works on systems with systemd and nftables, on amd64 and arm64. It has been tested on Debian 12 and 13 (amd64). It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
+It works on systems with systemd and nftables, on amd64 and arm64. It has been tested on Debian 11, 12 and 13 (amd64). It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
 
 ## Install
 

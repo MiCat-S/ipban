@@ -4,7 +4,7 @@
 
 在 Linux 服务器上封 IP 的小程序。可以手动封，也会自动封 SSH 爆破和端口扫描的来源，还能拦截 Spamhaus DROP 名单上的恶意网段。
 
-适用于使用 systemd 和 nftables 的系统，支持 amd64 和 arm64。已在 Debian 12 和 13（amd64）上测试过。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
+适用于使用 systemd 和 nftables 的系统，支持 amd64 和 arm64。已在 Debian 11、12 和 13（amd64）上测试过。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
 
 ## 安装
 
