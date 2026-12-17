@@ -118,6 +118,33 @@ func (t *sshTracker) prune(now time.Time, c config) {
 	}
 }
 
+func watchSSH(history func(sshEvent), events chan<- sshEvent, failures chan<- error) error {
+	if _, err := os.Stat("/etc/alpine-release"); err == nil {
+		reader := &syslogReader{path: "/var/log/messages"}
+		if err := reader.poll(history); err != nil {
+			return err
+		}
+		go func() {
+			failures <- reader.follow(func(e sshEvent) { events <- e })
+		}()
+		return nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	start := time.Now()
+	if err := journal("30 days ago", false, history); err != nil {
+		return err
+	}
+	go func() {
+		failures <- journal("@"+strconv.FormatInt(start.Unix(), 10), true, func(e sshEvent) {
+			if !e.at.Before(start) {
+				events <- e
+			}
+		})
+	}()
+	return nil
+}
+
 func journal(since string, follow bool, onEvent func(sshEvent)) error {
 	args := []string{"-q", "--no-pager", "--since", since, "-o", "json", "--output-fields=MESSAGE",
 		"_UID=0", "_COMM=sshd", "_COMM=sshd-session", "_COMM=sshd-auth"}

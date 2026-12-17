@@ -1,7 +1,6 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # Download with curl or place this script beside a local release binary.
-set -euo pipefail
-script_path=${BASH_SOURCE[0]:-}
+set -eu
 
 download() {
     curl -fsSL --connect-timeout 10 --max-time 300 \
@@ -9,22 +8,22 @@ download() {
 }
 
 main() {
-    local version=v0.3.0 conf=/etc/ipban.conf bin=/usr/local/sbin/ipban
-    local unit=/etc/systemd/system/ipban.service lang=en arch file src="" url
-    if [[ -r $conf ]]; then
+    version=v0.4.0 conf=/etc/ipban.conf bin=/usr/local/sbin/ipban
+    unit=/etc/systemd/system/ipban.service lang=en src=""
+    if [ -r "$conf" ]; then
         lang=$(awk -F= '$1=="IPBAN_LANG" {print $2}' "$conf")
     fi
     lang=${IPBAN_LANG:-${lang:-en}}
-    if [[ $# == 2 && $1 == --lang ]]; then
+    if [ "$#" -eq 2 ] && [ "$1" = --lang ]; then
         lang=$2
-    elif [[ $# != 0 ]]; then
+    elif [ "$#" -ne 0 ]; then
         echo 'install.sh [--lang en|zh]' >&2
         exit 1
     fi
     case "$lang" in
         en)
             root="Run as root or use sudo."
-            unsupported="Supported systems are Linux amd64 and arm64 with systemd."
+            unsupported="Supported systems are Linux amd64 and arm64 with systemd or Alpine OpenRC."
             dependencies="Install nftables and iproute2 before running this script."
             conflict="An unrelated ipban installation already exists."
             downloading="Downloading and verifying"
@@ -32,7 +31,7 @@ main() {
             ;;
         zh)
             root="请用 root 或 sudo 运行。"
-            unsupported="需要使用 systemd 的 Linux，支持 amd64 和 arm64。"
+            unsupported="需要使用 systemd 的 Linux 或使用 OpenRC 的 Alpine，支持 amd64 和 arm64。"
             dependencies="请先安装 nftables 和 iproute2。"
             conflict="已有其他程序占用了 ipban 的安装路径。"
             downloading="正在下载并校验"
@@ -40,22 +39,35 @@ main() {
             ;;
         *) echo 'IPBAN_LANG: en | zh' >&2; exit 1 ;;
     esac
-    if ((EUID != 0)); then echo "$root" >&2; exit 1; fi
+    if [ "$(id -u)" -ne 0 ]; then echo "$root" >&2; exit 1; fi
     case "$(uname -sm)" in
         "Linux x86_64") arch=amd64 ;;
         "Linux aarch64"|"Linux arm64") arch=arm64 ;;
         *) echo "$unsupported" >&2; exit 1 ;;
     esac
-    if [[ ! -d /run/systemd/system ]]; then echo "$unsupported" >&2; exit 1; fi
-    if [[ -e $bin || -e $unit ]] && ! grep -qxF "ExecStart=$bin run" "$unit"; then
-        echo "$conflict" >&2
+    if [ -d /run/systemd/system ]; then
+        service=systemd
+        marker="ExecStart=$bin run"
+    elif [ -f /etc/alpine-release ] && [ -d /run/openrc ]; then
+        service=openrc
+        unit=/etc/init.d/ipban
+        marker="command=$bin"
+    else
+        echo "$unsupported" >&2
         exit 1
     fi
-    file="ipban-linux-$arch"
-    if [[ -n $script_path ]]; then
-        src=$(cd -- "$(dirname -- "$script_path")" && pwd)
+    if [ -e "$bin" ] || [ -e "$unit" ]; then
+        if ! grep -qxF "$marker" "$unit"; then echo "$conflict" >&2; exit 1; fi
     fi
-    if [[ -z $src || ! -f $src/$file ]]; then
+    file="ipban-linux-$arch"
+    # Piped installs must never run a binary from the current directory.
+    case "$0" in
+        *.sh) src=$(dirname "$0") ;;
+    esac
+    if [ -z "$src" ] || [ ! -f "$src/$file" ]; then
+        if [ "$service" = openrc ] && ! command -v curl >/dev/null; then
+            apk add curl
+        fi
         tmp=$(mktemp -d)
         trap 'rm -rf -- "$tmp"' EXIT
         src=$tmp
@@ -64,11 +76,13 @@ main() {
         download "$url/SHA256SUMS" "$src/SHA256SUMS"
         download "$url/$file" "$src/$file"
     fi
-    if [[ -f $src/SHA256SUMS ]]; then
+    if [ -f "$src/SHA256SUMS" ]; then
         (cd "$src" && awk -v file="$file" '$2==file {print $1, " " file}' SHA256SUMS | sha256sum -c -)
     fi
-    if ! (command -v nft && command -v ip && command -v ss) >/dev/null; then
-        if command -v apt-get >/dev/null; then
+    if ! (command -v nft && command -v ss && ip -j addr show) >/dev/null 2>&1; then
+        if [ "$service" = openrc ]; then
+            apk add nftables iproute2 iproute2-ss
+        elif command -v apt-get >/dev/null; then
             apt-get update
             apt-get install -y --no-install-recommends nftables iproute2
         elif command -v dnf >/dev/null; then
@@ -82,7 +96,7 @@ main() {
     install -D -m 755 "$src/$file" "$bin.new"
     IPBAN_LANG="$lang" "$bin.new" --version
     mv -f "$bin.new" "$bin"
-    if [[ ! -e $conf ]]; then
+    if [ ! -e "$conf" ]; then
         cat >"$conf" <<EOF
 IPBAN_LANG=$lang
 SSH_ENABLED=true
@@ -97,14 +111,35 @@ SPAMHAUS=false
 TRAP_PORTS=
 TRAP_BAN=24h
 EOF
-    elif [[ $# == 2 ]]; then
+    elif [ "$#" -eq 2 ]; then
         if grep -q '^IPBAN_LANG=' "$conf"; then
             sed -i "s/^IPBAN_LANG=.*/IPBAN_LANG=$lang/" "$conf"
         else
             printf '\nIPBAN_LANG=%s\n' "$lang" >>"$conf"
         fi
     fi
-    cat >"$unit" <<EOF
+    if [ "$service" = openrc ]; then
+        cat >"$unit" <<EOF
+#!/sbin/openrc-run
+command=$bin
+command_args=run
+supervisor=supervise-daemon
+respawn_delay=5
+notify=socket:ready
+error_logger="logger -t ipban"
+umask=0077
+
+depend() {
+    need syslog
+    use net
+    after nftables ufw docker
+}
+EOF
+        chmod 755 "$unit"
+        rc-update add ipban default
+        rc-service ipban restart
+    else
+        cat >"$unit" <<EOF
 [Unit]
 Description=ipban
 After=network-online.target nftables.service ufw.service docker.service
@@ -121,9 +156,10 @@ UMask=0077
 [Install]
 WantedBy=multi-user.target
 EOF
-    systemctl daemon-reload
-    systemctl enable ipban.service
-    systemctl restart ipban.service
+        systemctl daemon-reload
+        systemctl enable ipban.service
+        systemctl restart ipban.service
+    fi
     echo "$installed"
 }
 

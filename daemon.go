@@ -5,7 +5,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -132,24 +131,16 @@ func run(cfg config) error {
 	}
 	d := daemon{cfg: cfg, ssh: newTracker(), scan: scanner{open: map[uint16]time.Time{}, reported: map[netip.Addr]bool{}, warnings: map[string]time.Time{}, trapped: map[netip.Addr]bool{}, ignored: map[uint16]bool{}}}
 	events := make(chan sshEvent)
-	journalErr := make(chan error, 1)
+	sshErr := make(chan error, 1)
 	if cfg.sshEnabled || cfg.watching() || cfg.spamhaus {
-		start := time.Now()
-		err := journal("30 days ago", false, func(e sshEvent) {
+		err := watchSSH(func(e sshEvent) {
 			if e.kind == "accepted" {
 				d.ssh.record(e, cfg)
 			}
-		})
+		}, events, sshErr)
 		if err != nil {
 			return err
 		}
-		go func() {
-			journalErr <- journal("@"+strconv.FormatInt(start.Unix(), 10), true, func(e sshEvent) {
-				if !e.at.Before(start) {
-					events <- e
-				}
-			})
-		}()
 	}
 	if err := d.checkScan(time.Now(), true); err != nil {
 		return err
@@ -163,7 +154,7 @@ func run(cfg config) error {
 	if cfg.spamhaus {
 		refresh = time.After(delay)
 	}
-	// Type=notify makes the installer wait for both nft and the journal.
+	// Wait for the firewall and SSH history before reporting service readiness.
 	if path := os.Getenv("NOTIFY_SOCKET"); path != "" {
 		conn, err := net.Dial("unixgram", path)
 		if err != nil {
@@ -196,7 +187,7 @@ func run(cfg config) error {
 				continue
 			}
 			refresh = time.After(dropDelay(d.drop, time.Time{}))
-		case err = <-journalErr:
+		case err = <-sshErr:
 			return err
 		case e := <-events:
 			err = d.event(e)

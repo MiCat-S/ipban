@@ -31,7 +31,8 @@ func publicIP(ip netip.Addr) bool {
 	return true
 }
 
-var sshOwner = regexp.MustCompile(`\("sshd(?:-session)?",pid=(\d+),`)
+// Linux truncates Alpine's sshd-session.pam process name to 15 bytes.
+var sshOwner = regexp.MustCompile(`\("sshd(?:\.pam|-session(?:\.pa)?)?",pid=(\d+),`)
 
 func preauth(cmdline string) bool {
 	title, _, _ := strings.Cut(cmdline, "\x00")

@@ -205,7 +205,7 @@ func execute(args []string) error {
 	}
 	switch r.action {
 	case "--version":
-		fmt.Println("ipban v0.3.0")
+		fmt.Println("ipban v0.4.0")
 		return nil
 	case "-h", "--help", "help":
 		fmt.Print(msg("usage"))

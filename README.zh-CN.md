@@ -4,7 +4,7 @@
 
 在 Linux 服务器上封 IP 的小程序。可以手动封，也会自动封 SSH 爆破和端口扫描的来源，还能拦截 Spamhaus DROP 名单上的恶意网段。
 
-适用于使用 systemd 和 nftables 的系统，支持 amd64 和 arm64。已在 Debian 11、12 和 13（amd64）上测试过。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
+适用于使用 systemd 和 nftables 的系统，也支持 Alpine Linux，amd64 和 arm64 都能用。已在 Debian 11、12、13（amd64）和 Alpine 3.23（amd64、arm64）上测试过。它只管理自己的两张防火墙表，不改 ufw、Docker 或其他程序的规则。
 
 ## 安装
 
@@ -18,6 +18,22 @@ curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/install.sh | sud
 
 升级时再运行一次同样的命令，配置和名单都会保留。
 
+### Alpine Linux
+
+用 root 运行下面的命令，缺少的软件包会用 apk 补上：
+
+```sh
+wget -qO- https://raw.githubusercontent.com/MiCat-S/ipban/main/install.sh | sh -s -- --lang zh
+```
+
+Alpine 没有 `systemctl` 和 `journalctl`，本页提到它们的地方请换成：
+
+| 要做的事 | 命令 |
+|---|---|
+| 重启 ipban | `rc-service ipban restart` |
+| 看运行状态 | `rc-service ipban status` |
+| 看日志 | `grep ipban /var/log/messages` |
+
 ### 服务器连不上 GitHub 时
 
 从 [Releases](https://github.com/MiCat-S/ipban/releases) 下载 `install.sh`、`uninstall.sh` 和对应的 `ipban-linux-*`，放到服务器的同一个目录里，然后运行：
@@ -25,6 +41,8 @@ curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/install.sh | sud
 ```sh
 sudo bash install.sh --lang zh
 ```
+
+Alpine 上用 root 运行 `sh install.sh --lang zh`。
 
 ## 常用命令
 
@@ -63,7 +81,7 @@ ipban allowlist                      # 看白名单
 
 访客连接正常开放的端口不算扫描，连多少次都不会因此被封。扫描检测只看 TCP，并且只看默认路由所在的网卡。
 
-以下 IP 不会被自动封：白名单里的、正在登录或最近 30 天成功登录过 SSH 的、服务器正在主动连接的，以及服务器使用的 DNS。
+以下 IP 不会被自动封：白名单里的、正在登录或最近 30 天成功登录过 SSH 的、服务器正在主动连接的，以及服务器使用的 DNS。在 Alpine 上，过去的登录记录只能查到 `/var/log/messages` 和 `/var/log/messages.0` 里还留着的部分。另外，Alpine 的日志不记录每行是谁写的，所以能写日志的本机用户可以伪造 SSH 失败记录，让某个 IP 被封。
 
 ### 开启扫描自动封
 
@@ -145,7 +163,9 @@ curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | s
 curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sudo bash -s -- --purge
 ```
 
-服务器连不上 GitHub 时，用下载好的文件运行 `sudo bash uninstall.sh`。
+在 Alpine 上，用 root 运行 `wget -qO- https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sh`，要全部删除就在末尾加上 `-s -- --purge`。
+
+服务器连不上 GitHub 时，用下载好的文件运行 `sudo bash uninstall.sh`（Alpine 上是 `sh uninstall.sh`）。
 
 封禁名单和白名单保存在 `/var/lib/ipban/state.json`，请用命令修改，不要手动编辑。
 

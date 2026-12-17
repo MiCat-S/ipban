@@ -4,7 +4,7 @@ English | [简体中文](README.zh-CN.md)
 
 A small tool for banning IPs on Linux servers. Ban addresses by hand, or let it ban SSH brute-force and port-scan sources automatically. It can also block the known-bad networks on the Spamhaus DROP list.
 
-It works on systems with systemd and nftables, on amd64 and arm64. It has been tested on Debian 11, 12 and 13 (amd64). It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
+It works on systems with systemd and nftables, and on Alpine Linux, on amd64 and arm64. It has been tested on Debian 11, 12 and 13 (amd64) and Alpine 3.23 (amd64 and arm64). It manages only its own two firewall tables and leaves rules from ufw, Docker and other programs alone.
 
 ## Install
 
@@ -16,6 +16,22 @@ ipban starts right away and on every boot. If nftables or iproute2 is missing, t
 
 To upgrade, run the same command again. Your settings and ban list are kept.
 
+### Alpine Linux
+
+Run this as root. The installer adds any missing packages with apk:
+
+```sh
+wget -qO- https://raw.githubusercontent.com/MiCat-S/ipban/main/install.sh | sh
+```
+
+Alpine has no `systemctl` or `journalctl`. Use these instead wherever this page mentions them:
+
+| To do this | Run |
+|---|---|
+| Restart ipban | `rc-service ipban restart` |
+| Check that it's running | `rc-service ipban status` |
+| Read its log | `grep ipban /var/log/messages` |
+
 ### Servers that can't reach GitHub
 
 Download `install.sh`, `uninstall.sh` and the matching `ipban-linux-*` file from [Releases](https://github.com/MiCat-S/ipban/releases), put them in one directory on the server, then run:
@@ -23,6 +39,8 @@ Download `install.sh`, `uninstall.sh` and the matching `ipban-linux-*` file from
 ```sh
 sudo bash install.sh
 ```
+
+On Alpine, run `sh install.sh` as root.
 
 ## Commands
 
@@ -61,7 +79,7 @@ ipban allowlist                       # show the allowlist
 
 Connections to ports you actually serve never count as scanning, however many there are. Scans are detected for TCP only, on the network interface that has the default route.
 
-These are never banned automatically: allowlisted IPs, IPs logged in over SSH now or in the last 30 days, hosts the server is connecting out to, and the server's DNS resolvers.
+These are never banned automatically: allowlisted IPs, IPs logged in over SSH now or in the last 30 days, hosts the server is connecting out to, and the server's DNS resolvers. On Alpine, past logins are known only as far back as `/var/log/messages` and `/var/log/messages.0` go. Alpine's log also doesn't record which user wrote a line, so any local user who can write to it could fake SSH failures and get an IP banned.
 
 ### Turn on port-scan bans
 
@@ -143,7 +161,9 @@ curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | s
 curl -fsSL https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sudo bash -s -- --purge
 ```
 
-If the server can't reach GitHub, run `sudo bash uninstall.sh` from the downloaded files instead.
+On Alpine, run `wget -qO- https://raw.githubusercontent.com/MiCat-S/ipban/main/uninstall.sh | sh` as root, and add `-s -- --purge` at the end to remove everything.
+
+If the server can't reach GitHub, run `sudo bash uninstall.sh` (on Alpine, `sh uninstall.sh`) from the downloaded files instead.
 
 Bans and the allowlist are stored in `/var/lib/ipban/state.json`. Change them with the commands above rather than editing the file.
 
