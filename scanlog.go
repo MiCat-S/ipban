@@ -43,7 +43,8 @@ func (h scanHistory) appendLog(path string, changed []netip.AddrPort, counts map
 	return errors.Join(err, f.Close())
 }
 
-func (h scanHistory) restore(path string, now time.Time, window time.Duration) error {
+func (h scanHistory) restore(path string, now time.Time, window time.Duration) (bool, error) {
+	found := false
 	var result error
 	// A restart right after rotation still needs the preceding window.
 	for _, name := range []string{path + ".1", path} {
@@ -55,10 +56,11 @@ func (h scanHistory) restore(path string, now time.Time, window time.Duration) e
 			result = errors.Join(result, err)
 			continue
 		}
+		found = true
 		err = h.read(f, now.Add(-window).Unix(), now.Unix())
 		result = errors.Join(result, err, f.Close())
 	}
-	return result
+	return found, result
 }
 
 func (h scanHistory) read(f *os.File, cutoff, now int64) error {

@@ -128,10 +128,11 @@ func (d *daemon) checkScan(now time.Time, startup bool) error {
 }
 
 func run(cfg config) error {
+	started := time.Now()
 	if _, _, err := update(nil); err != nil {
 		return err
 	}
-	d := daemon{cfg: cfg, ssh: newTracker(), scan: scanner{open: map[uint16]time.Time{}, reported: map[netip.Addr]bool{}, warnings: map[string]time.Time{}, trapped: map[netip.Addr]bool{}, ignored: map[uint16]bool{}}}
+	d := daemon{cfg: cfg, ssh: newTracker(), scan: newScanner(started)}
 	events := make(chan sshEvent)
 	sshErr := make(chan error, 1)
 	if cfg.sshEnabled || cfg.watching() || cfg.spamhaus {
