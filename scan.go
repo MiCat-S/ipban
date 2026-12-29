@@ -48,6 +48,7 @@ add chain inet ipban_scan ipban_watch { type filter hook input priority -10; pol
 type scanner struct {
 	// Keep ports exempt through short service restarts.
 	open         map[uint16]time.Time
+	probes       scanHistory
 	destinations map[netip.Addr]bool
 	reported     map[netip.Addr]bool
 	traps        map[netip.Addr]int
@@ -89,8 +90,9 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 		}
 	}
 	var script strings.Builder
-	// Rebuild only ephemeral scan data on startup. This also replaces the
-	// v0.1 watch rules and prevents stale probes undoing manual unbans.
+	// Keep the last sample, including probes received while the daemon was
+	// stopped. Rebuild rules on startup so changed filters still take effect.
+	sample := sets
 	if sets != nil && (startup || sets["syn4"].Timeout != int64(cfg.scanWindow/time.Second)) {
 		script.WriteString("delete table inet ipban_scan\n")
 		sets = nil
@@ -132,13 +134,23 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 	if err = batch(script.String()); err != nil {
 		return nil, err
 	}
+	if startup {
+		s.probes = scanHistory{}
+		if err = s.probes.restore(scanLogPath, now, cfg.scanWindow); err != nil {
+			log.Printf("ipban: %v", err)
+		}
+	}
+	return s.observe(sample, cfg, now, startup, scanLogPath)
+}
+
+func (s *scanner) observe(sets map[string]*nftSet, cfg config, now time.Time, startup bool, path string) (map[netip.Addr]int, error) {
 	s.destinations = map[netip.Addr]bool{}
 	for _, name := range []string{"out4", "out6"} {
-		if sets == nil || sets[name].Elem == nil {
+		if sets[name] == nil || sets[name].Elem == nil {
 			continue
 		}
 		var addresses []struct{ Elem struct{ Val netip.Addr } }
-		if err = json.Unmarshal(sets[name].Elem, &addresses); err != nil {
+		if err := json.Unmarshal(sets[name].Elem, &addresses); err != nil {
 			return nil, err
 		}
 		if len(addresses) >= scanSize {
@@ -148,18 +160,32 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 			s.destinations[a.Elem.Val] = true
 		}
 	}
-	s.traps = map[netip.Addr]int{}
-	counts := map[netip.Addr]int{}
+	var changed []netip.AddrPort
+	cutoff := now.Add(-cfg.scanWindow).Unix()
+	previous := map[netip.Addr]int{}
+	for pair, seen := range s.probes {
+		_, open := s.open[pair.Port()]
+		if seen <= cutoff || open || s.destinations[pair.Addr()] {
+			delete(s.probes, pair)
+		} else if startup {
+			previous[pair.Addr()]++
+			if slices.Contains(cfg.trapPorts, pair.Port()) {
+				s.trapped[pair.Addr()] = true
+			}
+		}
+	}
 	for _, name := range []string{"syn4", "syn6"} {
-		if sets == nil || sets[name].Elem == nil {
+		set := sets[name]
+		if set == nil || set.Elem == nil {
 			continue
 		}
 		var pairs []struct {
 			Elem struct {
-				Val struct{ Concat [2]json.RawMessage }
+				Val     struct{ Concat [2]json.RawMessage }
+				Expires int64
 			}
 		}
-		if err = json.Unmarshal(sets[name].Elem, &pairs); err != nil {
+		if err := json.Unmarshal(set.Elem, &pairs); err != nil {
 			return nil, err
 		}
 		if len(pairs) >= scanSize {
@@ -169,25 +195,48 @@ func (s *scanner) poll(cfg config, listeners map[uint16]bool, now time.Time, sta
 			values := pair.Elem.Val.Concat
 			var ip netip.Addr
 			var port uint16
-			if err = json.Unmarshal(values[0], &ip); err != nil {
+			if err := json.Unmarshal(values[0], &ip); err != nil {
 				return nil, err
 			}
-			if err = json.Unmarshal(values[1], &port); err != nil {
+			if err := json.Unmarshal(values[1], &port); err != nil {
 				return nil, err
 			}
-			if _, open := s.open[port]; !open && publicIP(ip) {
-				if slices.Contains(cfg.trapPorts, port) {
-					s.traps[ip] = int(port)
-				}
-				if cfg.scanMode != "off" {
-					counts[ip]++
-				}
+			if _, open := s.open[port]; open || !publicIP(ip) || s.destinations[ip] {
+				continue
+			}
+			// nft reports remaining lifetime in whole seconds. Reading the
+			// same element at two different instants can differ by a second.
+			key := netip.AddrPortFrom(ip, port)
+			seen := now.Unix() - set.Timeout + max(pair.Elem.Expires, 1)
+			if seen > cutoff && seen > s.probes[key]+1 {
+				s.probes[key] = seen
+				changed = append(changed, key)
 			}
 		}
 	}
+	s.traps = map[netip.Addr]int{}
+	counts := map[netip.Addr]int{}
+	for key := range s.probes {
+		ip, port := key.Addr(), key.Port()
+		counts[ip]++
+		if slices.Contains(cfg.trapPorts, port) {
+			s.traps[ip] = int(port)
+			if startup && previous[ip] == 0 {
+				s.trapped[ip] = true
+			}
+		}
+	}
+	if err := s.probes.appendLog(path, changed, counts); err != nil {
+		s.warn("scan.log", err.Error())
+	}
 	for ip, n := range counts {
-		if n < cfg.scanPorts {
+		if cfg.scanMode == "off" || n < cfg.scanPorts {
 			delete(counts, ip)
+		} else if startup && (previous[ip] == 0 || previous[ip] >= cfg.scanPorts || s.trapped[ip]) {
+			// A previous ban may have been manually lifted. Carry partial
+			// counts forward, including a new port seen while stopped, but
+			// never replay a completed scan or an unlogged legacy batch.
+			s.reported[ip] = true
 		}
 	}
 	for ip := range s.trapped {

@@ -35,6 +35,7 @@
   "limit": "%s automatic ban limit reached (%d)",
   "started": "ipban started (SSH_ENABLED=%t, SCAN_MODE=%s)",
   "scan_full": "The scan set %s is full (%d entries). Some events may be missed.",
+  "scan_log_invalid": "%s: skipped %d invalid scan log records.",
   "trap": "trap",
   "trap_reason": "TCP SYN to trap port %d",
   "trap_ignored": "Trap port %d is in use and will be ignored.",

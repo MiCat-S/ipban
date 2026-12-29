@@ -83,6 +83,8 @@ func (d *daemon) candidates(source string, counts map[netip.Addr]int, sock socke
 		}
 		if source == "trap" {
 			d.scan.trapped[ip] = true
+			// A trap can hit the scan threshold in the same sample.
+			d.scan.reported[ip] = true
 		} else if source == "scan" {
 			d.scan.reported[ip] = true
 		} else {
@@ -191,9 +193,9 @@ func run(cfg config) error {
 			return err
 		case e := <-events:
 			err = d.event(e)
-		case now := <-scanTick.C:
+		case <-scanTick.C:
 			if cfg.watching() {
-				err = d.checkScan(now, false)
+				err = d.checkScan(time.Now(), false)
 			}
 		case now := <-syncTick.C:
 			d.ssh.prune(now, cfg)

@@ -81,6 +81,18 @@ Connections to ports you actually serve never count as scanning, however many th
 
 These are never banned automatically: allowlisted IPs, IPs logged in over SSH now or in the last 30 days, hosts the server is connecting out to, and the server's DNS resolvers. On Alpine, past logins are known only as far back as `/var/log/messages` and `/var/log/messages.0` go. Alpine's log also doesn't record which user wrote a line, so any local user who can write to it could fake SSH failures and get an IP banned.
 
+### Check probe ports and counts
+
+Starting with v0.4.1-dev, run `sudo tail -n 30 /var/lib/ipban/scan.log` to see recent probes. The v0.4.0 release does not include this feature. In this example, the source probed TCP port 8080 and reached four distinct closed ports in the current window.
+
+```text
+2026-12-29T14:00:00Z    192.0.2.7    8080    4
+```
+
+The four tab-separated fields are UTC time, source IP, local TCP port and the source's distinct port count at that sample. Every five seconds ipban estimates the last probe time to the nearest second from the firewall's remaining timeout. Repeat probes refresh the time for a port but count only once. Multiple rows from a sample can share the same total. Check `ipban list` for actual bans.
+
+After a restart, ipban recovers unexpired probes from the logs and firewall. The original `SCAN_WINDOW` clock keeps running. A completed scan or a trap hit alone cannot trigger a second ban on restart. The root-only log rotates on the first write after reaching 8 MiB. One previous file, `scan.log.1`, is retained. Probes that have aged out of both files and the firewall cannot be recovered.
+
 ### Turn on port-scan bans
 
 Watch the log for a while and check that no real users show up:

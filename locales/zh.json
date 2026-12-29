@@ -35,6 +35,7 @@
   "limit": "%s自动封禁数量已达上限（%d）",
   "started": "ipban 已启动（SSH_ENABLED=%t，SCAN_MODE=%s）",
   "scan_full": "扫描记录 %s 已满（%d 条），可能会漏掉一些扫描。",
+  "scan_log_invalid": "%s 中有 %d 条格式错误的探测记录，已跳过。",
   "trap": "陷阱端口",
   "trap_reason": "碰了陷阱端口 %d",
   "trap_ignored": "端口 %d 正在使用，不会当作陷阱端口。",
