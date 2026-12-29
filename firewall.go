@@ -51,7 +51,6 @@ type nftSet struct {
 	Elem    json.RawMessage
 }
 type nftItem struct {
-	Table *struct{ Name string }
 	Chain *struct{ Name string }
 	Set   *nftSet
 	Rule  *struct {
@@ -74,20 +73,8 @@ func nftRead(args ...string) ([]nftItem, error) {
 
 // Check our private chains before modifying or removing an existing table.
 func ownedTable(name string) (map[string]*nftSet, error) {
-	tables, err := nftRead("list", "tables", "inet")
-	if err != nil {
-		return nil, err
-	}
-	found := false
-	for _, item := range tables {
-		if item.Table != nil && item.Table.Name == name {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return nil, nil
-	}
+	// nft 1.0.6 loads elements from unrelated sets even for "list tables".
+	// Read just our table on the five-second polling path.
 	args := []string{"list", "table", "inet", name}
 	if name == "ipban_drop" {
 		// Routine syncs need set definitions, not thousands of statistics entries.
@@ -95,6 +82,11 @@ func ownedTable(name string) (map[string]*nftSet, error) {
 	}
 	items, err := nftRead(args...)
 	if err != nil {
+		// A dry-run create succeeds only for an absent table. Preserve read
+		// errors for existing tables without parsing localized nft messages.
+		if _, checkErr := command("", "nft", "-c", "create", "table", "inet", name); checkErr == nil {
+			return nil, nil
+		}
 		return nil, err
 	}
 	sets := map[string]*nftSet{}
